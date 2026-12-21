@@ -9,10 +9,25 @@ internal sealed class MonitorForm : Form
 {
     private readonly HardwareSession hardware = new();
     private readonly System.Windows.Forms.Timer timer = new() { Interval = 3000 };
-    private readonly DataGridView grid = new();
-    private readonly Label summary = new() { AutoSize = true, Font = new Font("Segoe UI", 18, FontStyle.Bold) };
-    private readonly Label status = new() { AutoSize = true, MaximumSize = new Size(1080, 0) };
-    private readonly CheckBox all = new() { Text = "Toți senzorii", AutoSize = true };
+    private static readonly Color Canvas = Color.FromArgb(21, 28, 38);
+    private static readonly Color Surface = Color.FromArgb(32, 42, 55);
+    private static readonly Color Ink = Color.FromArgb(235, 241, 249);
+    private static readonly Color Muted = Color.FromArgb(167, 182, 198);
+    private static readonly Color Cool = Color.FromArgb(100, 220, 178);
+    private static readonly Color Warm = Color.FromArgb(255, 190, 94);
+    private static readonly Color Hot = Color.FromArgb(255, 120, 115);
+    private readonly DataGridView temperatures = new();
+    private readonly DataGridView fans = new();
+    private readonly ComboBox channels = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 335 };
+    private readonly Label summary = new() { AutoSize = true, Font = new Font("Segoe UI", 23, FontStyle.Bold) };
+    private readonly Label gpuSummary = new() { AutoSize = true, Font = new Font("Segoe UI", 23, FontStyle.Bold) };
+    private readonly Label fanSummary = new() { AutoSize = true, Font = new Font("Segoe UI", 23, FontStyle.Bold) };
+    private readonly Label controlInfo = new() { AutoSize = true, ForeColor = Muted, MaximumSize = new Size(900, 0) };
+    private readonly Label status = new() { AutoSize = true, ForeColor = Muted, MaximumSize = new Size(1000, 0) };
+    private sealed record Choice(SensorRow Row, string Caption)
+    {
+        public override string ToString() => Caption;
+    }
     private readonly CheckBox consent = new() { Text = "Am identificat canalul fizic și am închis celelalte aplicații de control", AutoSize = true };
     private readonly NumericUpDown duration = new() { Minimum = 1, Maximum = 30, Value = 10, Width = 60 };
     private readonly Button boost = new() { Text = "BOOST 100%", AutoSize = true, BackColor = Color.FromArgb(190, 62, 35), ForeColor = Color.White };
@@ -24,37 +39,64 @@ internal sealed class MonitorForm : Form
 
     internal MonitorForm()
     {
-        Text = "SpeedFanControl • Monitorizare & Boost";
-        Width = 1180; Height = 750; MinimumSize = new Size(840, 530);
+        Text = "SpeedFanControl | Răcire PC";
+        Width = 1080; Height = 750; MinimumSize = new Size(830, 620);
+        StartPosition = FormStartPosition.CenterScreen;
         Font = new Font("Segoe UI", 10);
+        BackColor = Canvas; ForeColor = Ink;
         using var identity = WindowsIdentity.GetCurrent();
         elevated = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(12) };
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Padding = new Padding(16) };
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 46));
+        layout.RowStyles.Add(new RowStyle(SizeType.Absolute, 96));
         layout.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-        summary.Text = "CPU: —";
-        layout.Controls.Add(summary, 0, 0);
+        layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        layout.Controls.Add(new Label { Text = "SpeedFanControl   |   Răcire PC", AutoSize = true,
+            Font = new Font("Segoe UI", 19, FontStyle.Bold), ForeColor = Ink }, 0, 0);
+
+        var metrics = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = new Padding(0,0,0,10) };
+        for (int i = 0; i < 3; i++) metrics.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f/3));
+        metrics.Controls.Add(Metric("CPU • temperatură maximă", summary), 0, 0);
+        metrics.Controls.Add(Metric("GPU • temperatură maximă", gpuSummary), 1, 0);
+        metrics.Controls.Add(Metric("Ventilatoare în rotație", fanSummary), 2, 0);
+        layout.Controls.Add(metrics, 0, 1);
+
+        ConfigureGrid(temperatures, "Temperatură");
+        ConfigureGrid(fans, "Turație");
+        var readings = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = new Padding(0,0,0,10) };
+        readings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 57));
+        readings.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 43));
+        readings.Controls.Add(Section("Temperaturi", temperatures), 0, 0);
+        readings.Controls.Add(Section("Ventilatoare", fans), 1, 0);
+        layout.Controls.Add(readings, 0, 2);
+
+        var cooling = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 3,
+            AutoSize = true, BackColor = Surface, Padding = new Padding(10), Margin = new Padding(0,0,0,6) };
+        for (int i = 0; i < 3; i++) cooling.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
-        toolbar.Controls.AddRange([all, new Label { Text = "Durată (min):", AutoSize = true, Padding = new Padding(0,6,0,0) }, duration, boost, auto, export]);
-        layout.Controls.Add(toolbar, 0, 1);
-        layout.Controls.Add(consent, 0, 2);
-        grid.Dock = DockStyle.Fill;
-        grid.ReadOnly = true; grid.AllowUserToAddRows = false; grid.AllowUserToDeleteRows = false;
-        grid.MultiSelect = false; grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
-        grid.RowHeadersVisible = false; grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
-        foreach (string column in new[] { "Dispozitiv", "Senzor", "Tip", "Acum", "Min", "Max", "Control" })
-            grid.Columns.Add(column, column);
-        grid.Columns[0].FillWeight = 180; grid.Columns[1].FillWeight = 150;
-        grid.Columns[3].FillWeight = 65; grid.Columns[4].FillWeight = 65; grid.Columns[5].FillWeight = 65;
-        layout.Controls.Add(grid, 0, 3);
-        layout.Controls.Add(status, 0, 4);
+        channels.BackColor = Surface; channels.ForeColor = Ink;
+        duration.BackColor = Surface; duration.ForeColor = Ink;
+        foreach (var b in new[] { boost, auto, export })
+        {
+            b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0;
+            b.MinimumSize = new Size(100, 34);
+            if (b != boost) { b.BackColor = Color.FromArgb(51,65,82); b.ForeColor = Ink; }
+        }
+        auto.Text = "AUTO / BIOS";
+        toolbar.Controls.AddRange([channels, new Label { Text = "Minute:", AutoSize = true, Padding = new Padding(0,6,0,0) }, duration, boost, auto]);
+        cooling.Controls.Add(toolbar, 0, 0);
+        cooling.Controls.Add(consent, 0, 1);
+        cooling.Controls.Add(controlInfo, 0, 2);
+        layout.Controls.Add(cooling, 0, 3);
+
+        var footer = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
+        footer.Controls.Add(export); footer.Controls.Add(status);
+        layout.Controls.Add(footer, 0, 4);
         Controls.Add(layout);
 
-        all.CheckedChanged += (_, _) => RenderSnapshot();
-        grid.SelectionChanged += (_, _) => { if (!render) { consent.Checked = false; UpdateButtons(); } };
+        channels.SelectedIndexChanged += (_, _) => { if (!render) { consent.Checked = false; UpdateButtons(); } };
         consent.CheckedChanged += (_, _) => UpdateButtons();
         timer.Tick += async (_, _) => await RefreshHardware();
         boost.Click += async (_, _) => await ApplyBoost();
@@ -89,7 +131,91 @@ internal sealed class MonitorForm : Form
         catch (InvalidOperationException) { }
     }
 
-    private SensorRow? Selected => grid.CurrentRow?.Tag as SensorRow;
+    private SensorRow? Selected => (channels.SelectedItem as Choice)?.Row;
+
+    private static TableLayoutPanel Metric(string name, Label value)
+    {
+        var card = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            BackColor = Surface, Padding = new Padding(13,8,8,5), Margin = new Padding(0,0,10,0) };
+        card.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+        card.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        card.Controls.Add(new Label { Text = name, AutoSize = true, ForeColor = Muted },0,0);
+        value.ForeColor = Ink; value.Text = "—";
+        card.Controls.Add(value,0,1);
+        return card;
+    }
+
+    private static void ConfigureGrid(DataGridView grid, string header)
+    {
+        grid.Dock = DockStyle.Fill; grid.BackgroundColor = Surface; grid.BorderStyle = BorderStyle.None;
+        grid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+        grid.GridColor = Color.FromArgb(53,65,79);
+        grid.ReadOnly = true; grid.AllowUserToAddRows = false; grid.AllowUserToDeleteRows = false;
+        grid.AllowUserToResizeRows = false; grid.MultiSelect = false;
+        grid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        grid.RowHeadersVisible = false; grid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        grid.RowTemplate.Height = 30; grid.EnableHeadersVisualStyles = false;
+        grid.ColumnHeadersHeight = 32;
+        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(42,54,69);
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = Muted;
+        grid.DefaultCellStyle.BackColor = Surface; grid.DefaultCellStyle.ForeColor = Ink;
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(52,70,88);
+        grid.DefaultCellStyle.SelectionForeColor = Ink;
+        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(35,46,60);
+        grid.Columns.Add("Sensor","Senzor"); grid.Columns.Add("Value",header);
+        grid.Columns[0].FillWeight = 74; grid.Columns[1].FillWeight = 26;
+        grid.Columns[1].DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+        foreach (DataGridViewColumn column in grid.Columns) column.SortMode = DataGridViewColumnSortMode.NotSortable;
+    }
+
+    private static TableLayoutPanel Section(string title, DataGridView grid)
+    {
+        var panel = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2,
+            BackColor = Surface, Padding = new Padding(10), Margin = new Padding(0,0,10,0) };
+        panel.RowStyles.Add(new RowStyle(SizeType.Absolute,35));
+        panel.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+        panel.Controls.Add(new Label { Text = title, AutoSize = true, ForeColor = Ink, Font = new Font("Segoe UI",14,FontStyle.Bold) },0,0);
+        panel.Controls.Add(grid,0,1);
+        return panel;
+    }
+
+    private static string GroupName(SensorRow row)
+    {
+        string id = row.Id.ToLowerInvariant();
+        if (id.StartsWith("/intelcpu/") || id.StartsWith("/amdcpu/") || id.StartsWith("/cpu/")) return "CPU";
+        if (id.StartsWith("/gpu") || row.Device.Contains("GeForce",StringComparison.OrdinalIgnoreCase)) return "GPU";
+        if (id.StartsWith("/lpc/") || id.StartsWith("/motherboard/")) return "Placă de bază";
+        return row.Device;
+    }
+
+    private static string DisplayName(SensorRow row) => GroupName(row) + " • " + row.Name;
+
+    private static Color TemperatureColor(float? v) => v is >= 80 ? Hot : v is >= 70 ? Warm : v.HasValue ? Cool : Muted;
+
+    private static void FillReadings(DataGridView grid, IEnumerable<SensorRow> source, bool temperature)
+    {
+        var rows = source.ToArray();
+        // Update in place when the discovered sensor set is unchanged, so the
+        // scroll position does not jump every three seconds.
+        bool same = grid.Rows.Count == rows.Length &&
+            rows.Select((row, i) => Equals(grid.Rows[i].Tag, row.Id)).All(x => x);
+        grid.SuspendLayout();
+        try
+        {
+            if (!same) grid.Rows.Clear();
+            for (int i = 0; i < rows.Length; i++)
+            {
+                var row = rows[i];
+                string value = Number(row.Value, row.Unit);
+                if (!temperature && row.Value == 0) value = "0 RPM";
+                if (!same) { int n = grid.Rows.Add(DisplayName(row), value); grid.Rows[n].Tag = row.Id; }
+                else { grid.Rows[i].Cells[0].Value = DisplayName(row); grid.Rows[i].Cells[1].Value = value; }
+                grid.Rows[i].Cells[1].Style.ForeColor = temperature ? TemperatureColor(row.Value) :
+                    row.Value is > 0 ? Cool : Muted;
+            }
+        }
+        finally { grid.ResumeLayout(); }
+    }
 
     private void UpdateButtons()
     {
@@ -97,6 +223,12 @@ internal sealed class MonitorForm : Form
             Selected is { CanBoost: true, BoostActive: false } && snapshot?.RestoreFault == false;
         auto.Enabled = !busy && !closing && snapshot?.ActiveCount > 0;
         export.Enabled = !busy && snapshot is not null;
+        channels.Enabled = !busy && !closing && channels.Items.Count > 0;
+        controlInfo.Text = !elevated ? "Pornește ca Administrator pentru control." :
+            Selected is null ? "Niciun canal PWM compatibil detectat. RPM rămâne disponibil pentru citire." :
+            Selected.BoostActive ? "Boost solicitat. Verifică RPM real; Auto revine la controlul implicit." :
+            Selected.CanBoost ? "Selectează doar un ventilator identificat fizic. Boost temporar la 100%." :
+            "Canal numai pentru citire; boost indisponibil.";
     }
 
     private static string Number(float? value, string unit) =>
@@ -105,30 +237,37 @@ internal sealed class MonitorForm : Form
     private void RenderSnapshot()
     {
         if (snapshot is null) return;
-        string? id = Selected?.Id;
+        string? selectedId = Selected?.Id;
         render = true;
         try
         {
-            summary.Text = "CPU max: " + Number(snapshot.CpuMax, "°C") +
-                $"     |     {snapshot.Rows.Count} senzori     |     Boost: {snapshot.ActiveCount}";
-            summary.ForeColor = snapshot.CpuMax is >= 80 ? Color.Firebrick :
-                snapshot.CpuMax is >= 70 ? Color.DarkOrange : Color.DarkGreen;
-            status.Text = snapshot.Message + (elevated ? "" : " | Mod fără Administrator: controlul este blocat.");
-            grid.SuspendLayout();
-            grid.Rows.Clear();
-            foreach (var row in snapshot.Rows.Where(x => all.Checked || x.Kind is "Temperature" or "Fan" or "Control" or "Load"))
+            var temps = snapshot.Rows.Where(x => x.Kind == "Temperature").ToArray();
+            var fanRows = snapshot.Rows.Where(x => x.Kind == "Fan").ToArray();
+            var gpuValues = temps.Where(x => GroupName(x) == "GPU" && x.Value.HasValue && float.IsFinite(x.Value.Value))
+                .Select(x => x.Value!.Value).ToArray();
+            float? gpuMax = gpuValues.Length == 0 ? null : gpuValues.Max();
+            summary.Text = Number(snapshot.CpuMax, "°C"); summary.ForeColor = TemperatureColor(snapshot.CpuMax);
+            gpuSummary.Text = Number(gpuMax, "°C"); gpuSummary.ForeColor = TemperatureColor(gpuMax);
+            fanSummary.Text = fanRows.Count(x => x.Value is > 0).ToString(CultureInfo.CurrentCulture);
+            fanSummary.ForeColor = Cool;
+            status.Text = snapshot.Message;
+            status.ForeColor = snapshot.RestoreFault ? Hot : Muted;
+            FillReadings(temperatures, temps.OrderBy(x => GroupName(x) == "CPU" ? 0 : GroupName(x) == "GPU" ? 1 : 2), true);
+            FillReadings(fans, fanRows.OrderBy(x => GroupName(x) == "GPU" ? 1 : 0), false);
+            var choices = snapshot.Rows.Where(x => x.Kind == "Control" && (x.CanBoost || x.BoostActive))
+                .Select(x => new Choice(x, DisplayName(x) + (x.BoostActive ? " • BOOST" : ""))).ToArray();
+            channels.BeginUpdate();
+            try
             {
-                int index = grid.Rows.Add(row.Device, row.Name, row.Kind, Number(row.Value, row.Unit),
-                    Number(row.Min, row.Unit), Number(row.Max, row.Unit),
-                    row.BoostActive ? "100% solicitat" : row.CanBoost ? "Posibil" : "Citire");
-                grid.Rows[index].Tag = row;
-                if (row.Kind == "Temperature" && row.Value is >= 80)
-                    grid.Rows[index].DefaultCellStyle.ForeColor = Color.Firebrick;
-                if (row.Id == id) grid.CurrentCell = grid.Rows[index].Cells[0];
+                channels.Items.Clear();
+                channels.Items.AddRange(choices);
+                int index = Array.FindIndex(choices, x => x.Row.Id == selectedId);
+                channels.SelectedIndex = index >= 0 ? index : choices.Length > 0 ? 0 : -1;
             }
-            if (Selected?.Id != id) consent.Checked = false;
+            finally { channels.EndUpdate(); }
+            if (Selected?.Id != selectedId || Selected is not { CanBoost: true, BoostActive: false }) consent.Checked = false;
         }
-        finally { grid.ResumeLayout(); render = false; UpdateButtons(); }
+        finally { render = false; UpdateButtons(); }
     }
 
     private async Task Run(Func<Snapshot> work)
@@ -155,12 +294,12 @@ internal sealed class MonitorForm : Form
     private async Task ApplyBoost()
     {
         if (busy || closing || !elevated || !consent.Checked || Selected is not { CanBoost: true, BoostActive: false } row) return;
+        string id = row.Id;
+        int minutes = (int)duration.Value;
         var answer = MessageBox.Show(this,
             $"Canal: {row.Device} / {row.Name}\n\nSolicită 100% pentru {duration.Value} minute. Confirmă că acesta este un ventilator normal (nu pompă sau canal necunoscut). Verifică fizic turația. Controlul hardware nu este garantat. Nu închide forțat aplicația. Continui?",
             "Confirmare boost", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
-        if (answer != DialogResult.Yes) return;
-        string id = row.Id;
-        int minutes = (int)duration.Value;
+        if (answer != DialogResult.Yes || busy || closing || Selected?.Id != id || !consent.Checked) return;
         consent.Checked = false;
         await Run(() => hardware.Boost(id, minutes));
     }

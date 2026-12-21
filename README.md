@@ -1,11 +1,11 @@
 # SpeedFanControl
 
 Aplicație desktop Windows x64 pentru monitorizare locală hardware și boost de răcire.
-Versiune inițială 0.1.0, în validare. Nu este încă un release hardware-validat.
+Versiune 0.2.0, interfață simplificată, în validare. Nu este încă un release hardware-validat.
 
 ## Funcții
 - Detectează senzorii raportați de LibreHardwareMonitor 0.9.6: temperaturi CPU per nucleu și package unde disponibile, GPU, placă de bază, stocare, RAM, tensiuni, sarcină, putere, RPM și PWM.
-- Valori curente/minime/maxime, temperatură CPU maximă, actualizare la aproximativ 3 secunde și export CSV local la cerere.
+- Ecran principal: numai temperaturi și turații RPM, grupate după dispozitiv, trei indicatori CPU/GPU/ventilatoare active, actualizare la aproximativ 3 secunde fără resetarea scrollului. Datele tehnice complete (inclusiv min/max, tensiuni, sarcină, frecvențe și PWM) rămân în exportul CSV local la cerere. Canalele de boost sunt separate de senzorii RPM.
 - Boost temporar **100%** pe fiecare canal compatibil și identificat de operator; 1–30 minute, implicit 10. Revenire la Auto/Default la expirare, la cerere și la închiderea normală; încercare la schimbare suspend/resume. Nu există profiluri de sub-turare, control tensiune, overclock, dezactivare protecții sau autostart.
 - Pornire fără comenzi manuale de boost; controlul necesită Administrator, date CPU valide, control 0–100 compatibil, confirmare manuală a ventilatorului și absența altui software de control.
 - Selectează un canal Control; RPM real este un senzor separat. Un procent solicitat nu garantează turația fizică. Numai operatorul poate valida corespondența canalului cu ventilatorul; nu se ghicește după nume. Pompe, controllere USB/EC și canale necunoscute nu sunt autorizate. Canalele fără suport sunt doar de citire.
@@ -35,3 +35,6 @@ CI folosește exclusiv runner Windows găzduit; nu lansează monitorizarea sau c
 4. Verifică expirarea și închiderea normală; oprește dacă RPM nu corespunde sau temperaturile cresc. Abia apoi testează alte canale. Nu pretinde că toate ventilatoarele pot fi controlate.
 
 Vezi [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+## Compatibilitate SuperIO
+Fintek F71858 este monitorizat de biblioteca upstream, dar versiunea 0.9.6 nu expune control PWM pentru acest model. Implementarea viitoare necesită verificarea documentației exacte și a reviziei hardware, metoda de acces oficială, backup/restore al configurației de control, teste simulate și confirmare fizică. Nu se introduc registre ghicite, scanări de scriere sau driver custom nesemnat. Nu sunt publicate datele calculatorului utilizatorului.
