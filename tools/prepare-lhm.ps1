@@ -134,6 +134,28 @@ Replace-Exact $super @'
 
                 break;
 '@
+$control = 'LibreHardwareMonitorLib/Hardware/Control.cs'
+Replace-Exact $control @'
+    public void SetSoftware(float value)
+    {
+        ControlMode = ControlMode.Software;
+        SoftwareValue = value;
+    }
+'@ @'
+    public void SetSoftware(float value)
+    {
+        if (ControlMode != ControlMode.Software)
+        {
+            // The mode event applies SoftwareValue. Set the backing field
+            // first, without a separate hardware callback or stale duty pulse.
+            _softwareValue = value;
+            ControlMode = ControlMode.Software;
+            _settings.SetValue(new Identifier(Identifier, "value").ToString(), value.ToString(CultureInfo.InvariantCulture));
+        }
+        else
+            SoftwareValue = value;
+    }
+'@
 # Keep the application's one target; do not publish an upstream NuGet package.
 $project = 'LibreHardwareMonitorLib/LibreHardwareMonitorLib.csproj'
 Replace-Exact $project '<TargetFrameworks>net472;netstandard2.0;net8.0;net9.0;net10.0</TargetFrameworks>' '<TargetFramework>net10.0</TargetFramework>'

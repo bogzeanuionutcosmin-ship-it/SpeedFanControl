@@ -3,10 +3,6 @@ using LibreHardwareMonitor.Hardware;
 
 namespace SpeedFanControl;
 
-internal sealed record SensorRow(string Id, string Device, string Name, string Kind,
-    float? Value, float? Min, float? Max, string Unit, bool CanBoost, bool BoostActive);
-internal sealed record Snapshot(List<SensorRow> Rows, float? CpuMax, string Message, int ActiveCount, bool RestoreFault);
-
 internal sealed class HardwareSession
 {
     // All operations are serialized by the UI. No concurrent driver writes.
@@ -18,7 +14,8 @@ internal sealed class HardwareSession
         IsNetworkEnabled = false
     };
     private sealed record Channel(ISensor Sensor, IControl Control, string Device);
-    private sealed record Active(IControl Control, long Started, TimeSpan Duration, DateTimeOffset Until);
+    private sealed record Active(IControl Control, long Started, TimeSpan Duration, DateTimeOffset Until,
+        int Duty, bool IsGpu, string Device, float? GpuBaseline);
     private readonly Dictionary<string, Channel> channels = new();
     private readonly Dictionary<string, Active> active = new();
     private readonly HashSet<string> uncertainRestore = new();
@@ -45,15 +42,26 @@ internal sealed class HardwareSession
         // Only documented SuperIO / GPU control channels. Pumps, PSU, USB
         // controllers, embedded controller and unknown channels stay read-only.
         return s.SensorType == SensorType.Control && s.Control is { } c &&
-            (h.HardwareType is HardwareType.SuperIO or HardwareType.GpuNvidia
-                or HardwareType.GpuAmd or HardwareType.GpuIntel) &&
+            ((h.HardwareType == HardwareType.SuperIO &&
+                string.Equals(h.Name, "Fintek F71858", StringComparison.OrdinalIgnoreCase) && s.Index is 0 or 1)
+                || (h.HardwareType == HardwareType.GpuNvidia && s.Name == "GPU Fan")) &&
             !s.Name.Contains("pump", StringComparison.OrdinalIgnoreCase) &&
             !s.Name.Contains("pomp", StringComparison.OrdinalIgnoreCase) &&
             BoostPolicy.RangeAllowsBoost(c.MinSoftwareValue, c.MaxSoftwareValue) &&
-            c.SoftwareValue == BoostPolicy.FullDuty &&
             BoostPolicy.ValidDuty(s.Value) &&
             h.Sensors.Any(f => f.SensorType == SensorType.Fan && f.Value is > 0 &&
                 (!string.Equals(h.Name, "Fintek F71858", StringComparison.OrdinalIgnoreCase) || f.Index == s.Index));
+    }
+
+    private static bool IsGpuChannel(SensorRow row) =>
+        row.Id.StartsWith("/gpu", StringComparison.OrdinalIgnoreCase);
+
+    private static float? GpuTemperature(IEnumerable<SensorRow> rows, string device)
+    {
+        var values = rows.Where(x => x.Device == device && x.Kind == "Temperature" &&
+            BoostPolicy.IsActualTemperature(x.Name) && BoostPolicy.ValidTemperature(x.Value))
+            .Select(x => x.Value!.Value).ToArray();
+        return values.Length == 0 ? null : values.Max();
     }
 
     internal Snapshot Poll()
@@ -91,9 +99,12 @@ internal sealed class HardwareSession
             }
 
             var now = DateTimeOffset.UtcNow;
+            bool thermalReturn = false;
             foreach (var (id, boost) in active.ToArray())
             {
-                if (now >= boost.Until || Stopwatch.GetElapsedTime(boost.Started) >= boost.Duration ||
+                bool gpuHot = boost.IsGpu && !BoostPolicy.GpuMayContinue(GpuTemperature(rows, boost.Device), boost.GpuBaseline);
+                if (gpuHot) thermalReturn = true;
+                if (gpuHot || now >= boost.Until || Stopwatch.GetElapsedTime(boost.Started) >= boost.Duration ||
                     cpuMax is null || !channels.TryGetValue(id, out var channel) ||
                     !ReferenceEquals(channel.Control, boost.Control))
                     Restore(id);
@@ -101,16 +112,19 @@ internal sealed class HardwareSession
             bool fault = uncertainRestore.Count > 0;
             rows = rows.Select(row => row with
             {
-                CanBoost = row.CanBoost && cpuMax.HasValue && !fault,
-                BoostActive = active.ContainsKey(row.Id)
+                CanBoost = row.CanBoost && cpuMax.HasValue && !fault &&
+                    (!IsGpuChannel(row) || BoostPolicy.GpuMayStart(GpuTemperature(rows, row.Device))),
+                BoostActive = active.ContainsKey(row.Id),
+                RequestedDuty = active.TryGetValue(row.Id, out var request) ? request.Duty : null
             }).ToList();
             string message = fault
                 ? "ATENȚIE: Auto nu a putut fi confirmat de bibliotecă. Verifică ventilatoarele și controlul din BIOS."
                 : active.Count > 0
-                    ? $"Boost 100% solicitat pe {active.Count} canal(e). Verifică RPM real. Prima expirare: {active.Values.Min(x => x.Until).ToLocalTime():HH:mm:ss}."
+                    ? $"Boost activ pe {active.Count} canal(e). Prima expirare: {active.Values.Min(x => x.Until).ToLocalTime():HH:mm:ss}."
                     : cpuMax is null ? "Monitorizare; temperatură CPU indisponibilă, boost blocat."
                     : channels.Count == 0 ? "Monitorizare; niciun canal compatibil detectat."
                     : "Monitorizare activă. Nicio comandă manuală de boost.";
+            if (thermalReturn) message += " | GPU: revenire la Auto solicitată din cauza temperaturii sau telemetriei.";
             return last = new(rows, cpuMax, message, active.Count, fault);
         }
         catch (Exception ex)
@@ -123,26 +137,28 @@ internal sealed class HardwareSession
         }
     }
 
-    internal Snapshot Boost(string id, int minutes)
+    internal Snapshot Boost(string id, int minutes, int duty)
     {
         Poll();
-        if (uncertainRestore.Count > 0 || !channels.TryGetValue(id, out var channel) ||
-            !last.Rows.Any(r => r.Id == id && r.CanBoost) ||
-            !BoostPolicy.CanEnterSoftware(channel.Control.SoftwareValue, channel.Sensor.Value,
+        var row = last.Rows.SingleOrDefault(r => r.Id == id && r.CanBoost);
+        if (row is null || uncertainRestore.Count > 0 || !channels.TryGetValue(id, out var channel) ||
+            !BoostPolicy.CanStartDuty(duty, channel.Sensor.Value,
                 channel.Control.MinSoftwareValue, channel.Control.MaxSoftwareValue, last.CpuMax))
-            throw new InvalidOperationException("Canal indisponibil sau control incompatibil.");
-        if (active.ContainsKey(id))
-            throw new InvalidOperationException("Boost deja activ pe acest canal. Revino întâi la Auto.");
-        if (channel.Control.ControlMode == ControlMode.Software)
-            throw new InvalidOperationException("Canalul este deja în mod software. Închide alte aplicații de control.");
+            throw new InvalidOperationException("Canal indisponibil sau treapta aleasă nu depășește reglajul Auto actual.");
+        if (active.ContainsKey(id) || channel.Control.ControlMode == ControlMode.Software)
+            throw new InvalidOperationException("Oprește mai întâi boost-ul canalului și verifică Auto.");
+        bool gpu = IsGpuChannel(row);
+        float? gpuBaseline = gpu ? GpuTemperature(last.Rows, row.Device) : null;
+        if (gpu && !BoostPolicy.GpuMayStart(gpuBaseline))
+            throw new InvalidOperationException("GPU cald sau temperatură indisponibilă; controlul rămâne Auto.");
         var duration = BoostPolicy.Duration(minutes);
-        active[id] = new(channel.Control, Stopwatch.GetTimestamp(), duration, DateTimeOffset.UtcNow.Add(duration));
+        active[id] = new(channel.Control, Stopwatch.GetTimestamp(), duration, DateTimeOffset.UtcNow.Add(duration),
+            duty, gpu, row.Device, gpuBaseline);
         try
         {
-            channel.Control.SetSoftware(BoostPolicy.FullDuty);
-            if (channel.Control.ControlMode != ControlMode.Software ||
-                channel.Control.SoftwareValue != BoostPolicy.FullDuty)
-                throw new InvalidOperationException("Comanda 100% nu a fost acceptată de bibliotecă.");
+            channel.Control.SetSoftware(duty);
+            if (channel.Control.ControlMode != ControlMode.Software || channel.Control.SoftwareValue != duty)
+                throw new InvalidOperationException("Treapta nu a fost acceptată de bibliotecă.");
         }
         catch
         {
@@ -152,24 +168,10 @@ internal sealed class HardwareSession
         return Poll();
     }
 
-    internal Snapshot BoostAll(string[] ids, int minutes)
+    internal Snapshot Stop(string id)
     {
-        Poll();
-        if (active.Count != 0 || uncertainRestore.Count != 0 ||
-            ids.Length < 2 || ids.Distinct().Count() != ids.Length ||
-            !ids.Order().SequenceEqual(last.Rows.Where(x => x.CanBoost && !x.BoostActive).Select(x => x.Id).Order()))
-            throw new InvalidOperationException("Canalele eligibile s-au schimbat. Verifică lista și reîncearcă.");
-        try
-        {
-            foreach (string id in ids)
-            {
-                Boost(id, minutes);
-                if (!active.ContainsKey(id) || uncertainRestore.Count != 0)
-                    throw new InvalidOperationException("Boost-ul nu a rămas activ pe fiecare canal.");
-            }
-            return Poll();
-        }
-        catch { RestoreAll(); throw; }
+        Restore(id);
+        return Poll();
     }
 
     private void Restore(string id)

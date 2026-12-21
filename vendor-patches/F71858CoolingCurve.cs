@@ -15,7 +15,9 @@ internal sealed class F71858CoolingCurve
     {
         internal readonly byte[] Values;
         internal readonly byte Mapping;
-        internal Backup(byte[] values, byte mapping) { Values = values; Mapping = mapping; }
+        internal readonly byte Floor;
+        internal Backup(byte[] values, byte mapping, byte floor) { Values = values; Mapping = mapping; Floor = floor; }
+        internal byte Target(int point) => Math.Max(Values[point], Floor);
     }
 
     private readonly Dictionary<int, Backup> backups = new();
@@ -75,8 +77,10 @@ internal sealed class F71858CoolingCurve
             Restore(index, read, write);
             return;
         }
-        if (value.Value != byte.MaxValue)
-            throw new InvalidOperationException("Fintek permits cooling-only full-duty boost.");
+        // 60% floor or higher. App caps newly requested settings at 90%;
+        // full duty remains supported internally for regression tests.
+        if (value.Value < 152)
+            throw new InvalidOperationException("Fintek cooling floor must be at least 60 percent.");
         if (!ConfigurationValid(index, read) || !Rotating(index, read))
             throw new InvalidOperationException("Fintek channel is not a rotating automatic open-drain PWM fan.");
 
@@ -85,11 +89,13 @@ internal sealed class F71858CoolingCurve
             byte mapping = Mapping(index, read);
             byte[] original = new byte[5];
             for (int p = 0; p < original.Length; p++) original[p] = read(Register(index,p));
-            saved = new Backup(original, mapping);
+            saved = new Backup(original, mapping, value.Value);
             VerifyConfiguration(index, saved, read);
             // Capture before the first write, including a possible partial failure.
             backups.Add(index, saved);
         }
+        else if (saved.Floor != value.Value)
+            throw new InvalidOperationException("Restore original curve before changing the boost floor.");
 
         try
         {
@@ -98,18 +104,18 @@ internal sealed class F71858CoolingCurve
             for (int p = 0; p < 5; p++)
             {
                 byte current = read(Register(index,p));
-                if (current != saved.Values[p] && current != byte.MaxValue)
+                if (current != saved.Values[p] && current != saved.Target(p))
                     throw new InvalidOperationException("Fintek fan curve was modified by another controller.");
             }
             for (int p = 0; p < 5; p++)
             {
                 VerifyConfiguration(index, saved, read);
-                WriteVerified(Register(index,p), byte.MaxValue, read, write);
+                WriteVerified(Register(index,p), saved.Target(p), read, write);
             }
             VerifyConfiguration(index, saved, read);
             for (int p = 0; p < 5; p++)
-                if (read(Register(index,p)) != byte.MaxValue)
-                    throw new InvalidOperationException("Fintek full-duty curve verification failed.");
+                if (read(Register(index,p)) != saved.Target(p))
+                    throw new InvalidOperationException("Fintek raised-duty curve verification failed.");
         }
         catch (Exception original)
         {
@@ -129,7 +135,7 @@ internal sealed class F71858CoolingCurve
         for (int p = 0; p < 5; p++)
         {
             byte current = read(Register(index,p));
-            if (current != saved.Values[p] && current != byte.MaxValue)
+            if (current != saved.Values[p] && current != saved.Target(p))
                 throw new InvalidOperationException("Fintek curve changed externally; automatic restore blocked.");
         }
         for (int p = 0; p < 5; p++)

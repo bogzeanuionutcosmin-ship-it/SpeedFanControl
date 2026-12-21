@@ -6,6 +6,8 @@
     <Compile Include="../../src/SpeedFanControl/SessionSettings.cs" Link="SessionSettings.cs"/>
     <Compile Include="../../src/SpeedFanControl/FintekDiagnostics.cs" Link="FintekDiagnostics.cs"/>
     <Compile Include="../../vendor-patches/F71858CoolingCurve.cs" Link="F71858CoolingCurve.cs"/>
+    <Compile Include="../../src/SpeedFanControl/SensorModels.cs" Link="SensorModels.cs"/>
+    <Compile Include="../../src/SpeedFanControl/DashboardMapping.cs" Link="DashboardMapping.cs"/>
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6"/>
   </ItemGroup>
 </Project>

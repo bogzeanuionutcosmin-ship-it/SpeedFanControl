@@ -99,4 +99,34 @@ Reject(()=>fintek.Set(0,null,Read,Write),"Reject externally changed curve");
 Check(writes.Count==nWrites && fintek.HasBackup(0),"No partial restore on conflict");
 regs[0xAB]=255; fintek.Set(0,null,Read,Write);
 Check(regs.SequenceEqual(original) && !fintek.HasBackup(0),"Retry restore after verified configuration");
-Console.WriteLine($"PASS: {checks} cooling-only policy, diagnostic and Fintek simulated I/O checks (no physical hardware access)");
+// Test intermediate floors preserve all original firmware demands.
+fintek.Set(0,178,Read,Write);
+Check(regs[0xAA..0xAF].SequenceEqual(original[0xAA..0xAF].Select(v=>Math.Max(v,(byte)178))),"Intermediate duty preserves higher BIOS demand");
+Check(regs[0xBA..0xBF].SequenceEqual(original[0xBA..0xBF]),"Intermediate CPU floor does not touch case");
+Reject(()=>fintek.Set(0,204,Read,Write),"Stop before changing floor");
+fintek.Set(0,null,Read,Write);
+Check(regs.SequenceEqual(original),"Intermediate exact Auto restoration");
+foreach(int duty in new[]{60,70,80,90}) Check(BoostPolicy.CanStartDuty(duty,40,0,100,65),"Allowed bounded boost "+duty);
+foreach(int duty in new[]{0,50,59,61,95,100,101}) Check(!BoostPolicy.CanStartDuty(duty,40,0,100,65),"Reject duty "+duty);
+Check(!BoostPolicy.CanStartDuty(60,70,0,100,65),"Never request below current auto");
+Check(!BoostPolicy.CanStartDuty(70,null,0,100,65),"Missing duty");
+Check(BoostPolicy.GpuMayStart(50)&&!BoostPolicy.GpuMayStart(61),"GPU start thermal gate");
+Check(BoostPolicy.GpuMayContinue(55,50)&&!BoostPolicy.GpuMayContinue(60,50)&&!BoostPolicy.GpuMayContinue(70,65)&&!BoostPolicy.GpuMayContinue(null,50),"GPU fallback thermal gates");
+// Synthetic device names only, never actual personal sensor inventory.
+SensorRow R(string id,string device,string name,string kind) => new(id,device,name,kind,40,null,null,"",true,false);
+SensorRow[] sample=[
+ R("/lpc/test/fan/0","Test Board / Fintek F71858","Fan #1","Fan"),
+ R("/lpc/test/control/0","Test Board / Fintek F71858","Fan #1 PWM","Control"),
+ R("/lpc/test/fan/1","Test Board / Fintek F71858","Fan #2","Fan"),
+ R("/lpc/test/control/1","Test Board / Fintek F71858","Fan #2 PWM","Control"),
+ R("/gpu-nvidia/0/fan/0","Test GPU","GPU Fan","Fan"),
+ R("/gpu-nvidia/0/control/0","Test GPU","GPU Fan","Control")];
+var pairs=new[]{"CPU","GPU","CASE"}.Select(role=>DashboardMapping.Match(sample,role)).ToArray();
+Check(pairs.All(x=>x is not null),"Explicit paired dashboard controls");
+string? fp=DashboardMapping.Fingerprint(pairs);
+Check(fp is not null&&fp==DashboardMapping.Fingerprint(pairs.Reverse()),"Stable local fingerprint");
+Check(DashboardMapping.Match(sample.Append(sample[0]),"CPU")==null,"Reject ambiguous fan");
+Check(DashboardMapping.Fingerprint(new[]{pairs[0],null,pairs[2]})==null,"Missing channel invalidates confirmation");
+var changed=sample.Select(x=>x.Id=="/gpu-nvidia/0/control/0"?x with {Id="/gpu-nvidia/1/control/0"}:x).ToArray();
+Check(fp!=DashboardMapping.Fingerprint(new[]{"CPU","GPU","CASE"}.Select(role=>DashboardMapping.Match(changed,role))),"Changed hardware identity invalidates confirmation");
+Console.WriteLine($"PASS: {checks} cooling-only policy, dashboard mapping, diagnostic and Fintek simulated I/O checks (no physical hardware access)");

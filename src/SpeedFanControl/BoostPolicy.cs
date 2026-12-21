@@ -4,6 +4,20 @@ internal static class BoostPolicy
 {
     internal const float FullDuty = 100;
     internal const int MaximumMinutes = 30;
+    internal static readonly int[] DutySteps = [60, 70, 80, 90];
+
+    internal static bool AllowedDuty(int duty) => duty is 60 or 70 or 80 or 90;
+
+    internal static bool CanStartDuty(int requested, float? reportedDuty, float min, float max, float? cpuTemperature) =>
+        AllowedDuty(requested) && ValidDuty(reportedDuty) && requested > reportedDuty!.Value &&
+        RangeAllowsBoost(min, max) && requested >= min && ValidTemperature(cpuTemperature);
+
+    // GPU manual duty cannot preserve the firmware curve. Only permit it
+    // while cool, and return to firmware promptly if it warms or telemetry fails.
+    internal static bool GpuMayStart(float? temperature) => ValidTemperature(temperature) && temperature <= 60;
+    internal static bool GpuMayContinue(float? temperature, float? baseline) =>
+        ValidTemperature(temperature) && ValidTemperature(baseline) &&
+        temperature < 70 && temperature < baseline!.Value + 10;
 
     internal static bool ValidDuty(float? duty) =>
         duty.HasValue && float.IsFinite(duty.Value) && duty.Value >= 0 && duty.Value <= 100;
