@@ -142,4 +142,26 @@ Check(DashboardMapping.FindFan(readOnlyGpu,"GPU") is not null && DashboardMappin
 Check(DashboardMapping.Match(legacy.Append(R("/gpu-nvidia/0/fan/2","Test GPU","GPU Fan 2","Fan")),"GPU")==null,"Do not guess multiple GPU fan mappings");
 Check(DashboardMapping.Match(legacy.Append(R("/gpu-nvidia/0/control/1","Test GPU","GPU Fan 2","Control")),"GPU")==null,"Do not guess multiple GPU controls");
 Check(DashboardMapping.PairFingerprint(legacyGpu)!=DashboardMapping.PairFingerprint(pairs[1]),"Changed pair identity requires own confirmation");
-Console.WriteLine($"PASS: {checks} cooling-only policy, dashboard mapping, diagnostic and Fintek simulated I/O checks (no physical hardware access)");
+// SMART uses a monotonic test clock and zero represents firmware Auto.
+var smartPolicy = new SmartCoolingPolicy();
+Check(SmartCoolingPolicy.Tier(59.9f)==0 && SmartCoolingPolicy.Tier(60)==60 &&
+    SmartCoolingPolicy.Tier(65)==70 && SmartCoolingPolicy.Tier(70)==80 &&
+    SmartCoolingPolicy.Tier(75)==90,"SMART exact thresholds");
+Check(smartPolicy.Update(62,0)==0 && smartPolicy.Update(62,4)==0 &&
+    smartPolicy.Update(62,5)==60,"Rise requires five seconds");
+Check(smartPolicy.Update(72,6)==60 && smartPolicy.Update(72,11)==80,"Raise to hotter tier");
+Check(smartPolicy.Update(67,12)==80,"Four degree hysteresis");
+Check(smartPolicy.Update(65,13)==80,"Begin slow fall");
+for (int tick=15;tick<=71;tick+=2) Check(smartPolicy.Update(65,tick)==80,"No early reduction");
+Check(smartPolicy.Update(65,73)==70,"Fall after sixty seconds");
+Check(smartPolicy.Update(54,74)==70,"Start return to BIOS delay");
+for(int tick=76;tick<134;tick+=2) smartPolicy.Update(54,tick);
+Check(smartPolicy.Update(54,134)==0,"Return to BIOS, not zero duty");
+smartPolicy.Reset();
+Check(smartPolicy.Update(76,0)==0 && smartPolicy.Update(76,20)==0 &&
+    smartPolicy.Update(76,25)==90,"Unobserved interval cannot satisfy rise");
+Check(smartPolicy.Update(null,26)==0 && smartPolicy.CurrentDuty==0,"Invalid telemetry resets policy");
+Check(smartPolicy.Update(90,27)==0 && smartPolicy.Update(50,29)==0 &&
+    smartPolicy.Update(90,32)==0 && smartPolicy.Update(90,37)==90,"Transient temperature spike resets timing");
+Check(smartPolicy.Update(float.NaN,38)==0,"Invalid temperature returns to Auto");
+Console.WriteLine($"PASS: {checks} cooling-only policy, SMART cooling, dashboard mapping, diagnostic and Fintek simulated I/O checks (no physical hardware access)");

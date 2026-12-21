@@ -3,6 +3,7 @@
     <ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup><Compile Include="../../src/SpeedFanControl/BoostPolicy.cs" Link="BoostPolicy.cs"/>
+    <Compile Include="../../src/SpeedFanControl/SmartCoolingPolicy.cs" Link="SmartCoolingPolicy.cs"/>
     <Compile Include="../../src/SpeedFanControl/SessionSettings.cs" Link="SessionSettings.cs"/>
     <Compile Include="../../src/SpeedFanControl/FintekDiagnostics.cs" Link="FintekDiagnostics.cs"/>
     <Compile Include="../../vendor-patches/F71858CoolingCurve.cs" Link="F71858CoolingCurve.cs"/>

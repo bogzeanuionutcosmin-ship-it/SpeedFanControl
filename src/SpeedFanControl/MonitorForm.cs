@@ -22,6 +22,7 @@ internal sealed class MonitorForm : Form
     private readonly Label status = Small();
     private readonly NumericUpDown duration = new() { Minimum=1,Maximum=30,Value=10,Width=55 };
     private readonly Button auto = ButtonFor("AUTO toate"), export = ButtonFor("Export CSV");
+    private readonly Button smart = ButtonFor("SMART COOLING OFF");
     private readonly Button confirm = ButtonFor("Confirmă maparea o singură dată");
     private readonly DataGridView disk = Grid();
     private readonly Zone cpu = new("CPU", "Procesor • temperaturile nucleelor", "Cooler procesor (Fan #1)");
@@ -113,7 +114,7 @@ internal sealed class MonitorForm : Form
         var footer=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,AutoSize=true,Margin=new Padding(0) };
         var controls=new FlowLayoutPanel { Dock=DockStyle.Fill,AutoSize=true,WrapContents=true };
         confirm.MinimumSize=new Size(220,30);
-        controls.Controls.AddRange([new Label { Text="Boost (minute):",AutoSize=true,Padding=new Padding(0,6,0,0)},duration,auto,export,confirm]);
+        controls.Controls.AddRange([new Label { Text="Boost (minute):",AutoSize=true,Padding=new Padding(0,6,0,0)},duration,auto,smart,export,confirm]);
         footer.Controls.Add(controls,0,0);
         footer.Controls.Add(new Label { Text="Treapta 60–90% este PWM, nu RPM fix. BIOS poate cere mai mult. Închide alte utilitare de control.",AutoSize=true,ForeColor=Muted },0,1);
         status.MaximumSize=new Size(1030,0); footer.Controls.Add(status,0,2);
@@ -126,6 +127,8 @@ internal sealed class MonitorForm : Form
             z.Duty.SelectedIndexChanged+=(_,_)=>UpdateButtons();
         }
         auto.Click+=async (_,_)=>await RestoreAuto();
+        smart.MinimumSize=new Size(158,30);
+        smart.Click+=async (_,_)=>await ToggleSmart();
         export.Click+=async (_,_)=>await ExportCsv();
         confirm.Click+=(_,_)=>ConfirmMapping();
         timer.Tick+=async (_,_)=>await RefreshHardware();
@@ -219,14 +222,26 @@ internal sealed class MonitorForm : Form
             z.State.Text=z.Pair is null?"Canal nedetectat / doar citire":
                 z.Pair.Control.BoostActive?"BOOST "+z.Pair.Control.RequestedDuty+"% • PWM real "+Number(z.Pair.Control.Value,"%"):
                 "Auto / BIOS • PWM real "+Number(z.Pair.Control.Value,"%");
+            if(snapshot.SmartEnabled && z.Role!="GPU")
+                z.State.Text=snapshot.SmartDuty==0?"SMART • BIOS":
+                    "SMART • minim "+snapshot.SmartDuty+"% • PWM real "+Number(z.Pair?.Control.Value,"%");
             if(z.Pair is not null && !confirmation.IsConfirmed(z.Fingerprint)) z.State.Text+=" • confirmare inițială";
             if(snapshot.RestoreFault)z.State.Text+=" • verifică Auto";
         }
-        status.Text=snapshot.Message;status.ForeColor=snapshot.RestoreFault?Hot:Muted;
+        status.Text=snapshot.Message+" | "+snapshot.SmartStatus;
+        status.ForeColor=snapshot.RestoreFault?Hot:Muted;
         UpdateButtons();
     }
     private void UpdateButtons()
     {
+        bool smartOn=snapshot?.SmartEnabled==true;
+        smart.Text=smartOn?"SMART COOLING ON":"SMART COOLING OFF";
+        smart.BackColor=smartOn?Color.FromArgb(29,108,83):Color.FromArgb(51,65,82);
+        smart.Enabled=!busy&&!closing&&elevated&&(smartOn||
+            (snapshot is {RestoreFault:false}&&
+             cpu.Pair?.Control is {CanBoost:true,BoostActive:false}&&
+             enclosure.Pair?.Control is {CanBoost:true,BoostActive:false}&&
+             confirmation.IsConfirmed(cpu.Fingerprint)&&confirmation.IsConfirmed(enclosure.Fingerprint)));
         bool needsConfirmation=Zones.Any(z=>z.Fingerprint is not null && !confirmation.IsConfirmed(z.Fingerprint));
         // Reserve the same footer slot; do not relayout the window when a
         // channel is missing or appears in a later poll.
@@ -235,13 +250,14 @@ internal sealed class MonitorForm : Form
         foreach(var z in Zones)
         {
             var row=z.Pair?.Control;
-            z.Start.Enabled=!busy&&!closing&&elevated&&confirmation.IsConfirmed(z.Fingerprint)&&snapshot?.RestoreFault==false&&
+            bool automaticZone=smartOn&&z.Role!="GPU";
+            z.Start.Enabled=!automaticZone&&!busy&&!closing&&elevated&&confirmation.IsConfirmed(z.Fingerprint)&&snapshot?.RestoreFault==false&&
                 row is {CanBoost:true,BoostActive:false}&&row.Value.HasValue&&z.Requested>row.Value.Value;
-            z.Stop.Enabled=!busy&&!closing&&row?.BoostActive==true;
+            z.Stop.Enabled=!automaticZone&&!busy&&!closing&&row?.BoostActive==true;
             // Keep the selector usable during ordinary sensor polling.
             // No items are removed/recreated. Disable only for an actual
             // operation or an active boost, not for a transient telemetry gap.
-            z.Duty.Enabled=!busy&&!closing&&row?.BoostActive!=true;
+            z.Duty.Enabled=!automaticZone&&!busy&&!closing&&row?.BoostActive!=true;
         }
         auto.Enabled=!busy&&!closing&&snapshot is not null;
         export.Enabled=!busy&&!closing&&snapshot is not null;
@@ -276,6 +292,20 @@ internal sealed class MonitorForm : Form
         }
         catch(InvalidOperationException){}
     }
+    private async Task ToggleSmart()
+    {
+        if (!smart.Enabled || busy || closing) return;
+        if (snapshot?.SmartEnabled == true)
+        {
+            await Run(hardware.DisableSmart);
+            return;
+        }
+        string? cpuKey=cpu.Fingerprint, caseKey=enclosure.Fingerprint;
+        if (cpuKey is null || caseKey is null || !confirmation.IsConfirmed(cpuKey) || !confirmation.IsConfirmed(caseKey))
+            return;
+        await Run(()=>hardware.EnableSmart(cpuKey,caseKey));
+    }
+
     private async Task ApplyBoost(Zone z)
     {
         if(!z.Start.Enabled||!confirmation.IsConfirmed(z.Fingerprint)||z.Pair is null)return;
