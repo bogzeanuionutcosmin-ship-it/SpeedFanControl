@@ -26,7 +26,9 @@ jobs:
         run: |
           Copy-Item README.md,THIRD_PARTY_NOTICES.md -Destination out/
           Copy-Item vendor/LibreHardwareMonitor/LICENSE -Destination out/LHM-LICENSE.txt
-          Copy-Item vendor/LibreHardwareMonitor/Licenses -Destination out/LHM-Licenses -Recurse
+          Copy-Item vendor/LibreHardwareMonitor/THIRD-PARTY-NOTICES.txt -Destination out/LHM-THIRD-PARTY-NOTICES.txt
+          Copy-Item vendor/LibreHardwareMonitor/LibreHardwareMonitorLib/Resources/PawnIo/COPYING -Destination out/PawnIO-COPYING.txt
+          Copy-Item vendor/LibreHardwareMonitor/Aga.Controls/license.txt -Destination out/Aga.Controls-LICENSE.txt
           if (!(Test-Path out/SpeedFanControl.exe)) { throw "Missing application" }
           Get-ChildItem out -File -Recurse | ForEach-Object {
             $relative = [IO.Path]::GetRelativePath((Resolve-Path out).Path, $_.FullName)
