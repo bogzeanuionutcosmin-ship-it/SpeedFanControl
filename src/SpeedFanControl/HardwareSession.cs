@@ -169,6 +169,48 @@ internal sealed class HardwareSession
         }
     }
 
+    internal List<SensorRow> CollectFintekDiagnostics()
+    {
+        var result = new List<SensorRow>();
+        // An explicitly requested CSV export only; no background register report,
+        // no access during manual fan override, no persisted raw register dump.
+        if (!opened || active.Count != 0 || uncertainRestore.Count != 0)
+            return result;
+        foreach (var root in computer.Hardware)
+        foreach (var hardware in Walk(root))
+        {
+            if (hardware.HardwareType != HardwareType.SuperIO ||
+                !string.Equals(hardware.Name, "Fintek F71858", StringComparison.OrdinalIgnoreCase))
+                continue;
+            string device = root.Name + " / " + hardware.Name;
+            string id = hardware.Identifier.ToString() + "/diagnostic";
+            IReadOnlyList<FintekChannel> channels;
+            try { channels = FintekDiagnostics.Parse(hardware.GetReport()); }
+            catch { channels = Array.Empty<FintekChannel>(); }
+            if (channels.Count == 0)
+            {
+                result.Add(new(id, device, "Fan mode diagnostic unavailable", "Diagnostic", null, null, null, "code", false, false));
+                continue;
+            }
+            foreach (var c in channels)
+            {
+                string electrical = c.ElectricalType switch
+                {
+                    0 => "PWM push-pull", 2 => "PWM open-drain", _ => "DAC/DC"
+                };
+                string mode = c.Mode switch
+                {
+                    0 => "Auto RPM", 1 => "Auto duty", 2 => "Manual RPM", _ => "Reserved / unsupported"
+                };
+                result.Add(new(id + "/type/" + c.Number, device, $"Fan #{c.Number} type: {electrical}",
+                    "Diagnostic", c.ElectricalType, null, null, "code", false, false));
+                result.Add(new(id + "/mode/" + c.Number, device, $"Fan #{c.Number} mode: {mode}",
+                    "Diagnostic", c.Mode, null, null, "code", false, false));
+            }
+        }
+        return result;
+    }
+
     internal bool RestoreAll()
     {
         foreach (string id in active.Keys.ToArray()) Restore(id);

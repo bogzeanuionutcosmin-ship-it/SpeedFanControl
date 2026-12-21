@@ -101,7 +101,7 @@ internal sealed class MonitorForm : Form
         timer.Tick += async (_, _) => await RefreshHardware();
         boost.Click += async (_, _) => await ApplyBoost();
         auto.Click += async (_, _) => await RestoreAuto();
-        export.Click += (_, _) => ExportCsv();
+        export.Click += async (_, _) => await ExportCsv();
         Shown += async (_, _) =>
         {
             var answer = MessageBox.Show(
@@ -311,11 +311,14 @@ internal sealed class MonitorForm : Form
         await Run(() => { hardware.RestoreAll(); return hardware.Poll(); });
     }
 
-    private void ExportCsv()
+    private async Task ExportCsv()
     {
-        if (snapshot is null) return;
+        if (snapshot is null || busy || closing) return;
         using var dialog = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "SpeedFanControl-sensors.csv" };
-        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        if (dialog.ShowDialog(this) != DialogResult.OK || busy || closing || snapshot is null) return;
+        var captured = snapshot;
+        busy = true;
+        UpdateButtons();
         static string Escape(string value)
         {
             if (value.Length > 0 && "=+-@\t\r".Contains(value[0])) value = "'" + value;
@@ -325,7 +328,10 @@ internal sealed class MonitorForm : Form
         {
             var lines = new List<string> { "Timestamp,Device,Sensor,Type,Value,Min,Max,Unit,BoostRequested" };
             string time = DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
-            foreach (var row in snapshot.Rows)
+            // Optional narrow Fintek diagnostic via LHM's documented report API.
+            // No raw hardware report is retained or uploaded.
+            var diagnostics = await Task.Run(hardware.CollectFintekDiagnostics);
+            foreach (var row in captured.Rows.Concat(diagnostics))
                 lines.Add(string.Join(",", new[] { time, row.Device, row.Name, row.Kind,
                     row.Value?.ToString(CultureInfo.InvariantCulture) ?? "",
                     row.Min?.ToString(CultureInfo.InvariantCulture) ?? "",
@@ -333,6 +339,11 @@ internal sealed class MonitorForm : Form
             File.WriteAllLines(dialog.FileName, lines, new UTF8Encoding(true));
         }
         catch (Exception ex) { MessageBox.Show(this, ex.Message, "Export CSV"); }
+        finally
+        {
+            busy = false; UpdateButtons();
+            if (restorePending && !closing) await RestoreAuto();
+        }
     }
 
     private async void ClosingForm(object? sender, FormClosingEventArgs e)

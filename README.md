@@ -1,7 +1,7 @@
 # SpeedFanControl
 
 Aplicație desktop Windows x64 pentru monitorizare locală hardware și boost de răcire.
-Versiune 0.2.0, interfață simplificată, în validare. Nu este încă un release hardware-validat.
+Versiune 0.2.1, interfață simplificată, în validare. Nu este încă un release hardware-validat.
 
 ## Funcții
 - Detectează senzorii raportați de LibreHardwareMonitor 0.9.6: temperaturi CPU per nucleu și package unde disponibile, GPU, placă de bază, stocare, RAM, tensiuni, sarcină, putere, RPM și PWM.
@@ -38,3 +38,6 @@ Vezi [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 ## Compatibilitate SuperIO
 Fintek F71858 este monitorizat de biblioteca upstream, dar versiunea 0.9.6 nu expune control PWM pentru acest model. Implementarea viitoare necesită verificarea documentației exacte și a reviziei hardware, metoda de acces oficială, backup/restore al configurației de control, teste simulate și confirmare fizică. Nu se introduc registre ghicite, scanări de scriere sau driver custom nesemnat. Nu sunt publicate datele calculatorului utilizatorului.
+
+### Fintek diagnostic stage (0.2.1)
+CSV export, when no boost is active, additionally queries the upstream SuperIO diagnostic report for the exact Fintek F71858 device. Only decoded type/mode values for its three documented controllable channels are appended; the raw report is discarded. This uses the library's existing register-read/report pathway and is not a new low-level write mechanism. A broad hardware register report can have normal read-side effects; it is requested only during manual CSV export, never in the polling loop. The UI remains temperature/RPM only. Type 0=PWM push-pull, 2=PWM open-drain, 1/3=DAC; mode 0=automatic RPM, 1=automatic duty, 2=manual RPM, 3=reserved. Invalid/incomplete reports are not interpreted. Source: Fintek F71858 datasheet v0.26P, sections 7.4.3.25/26 (https://dtsheet.com/doc/637703/fintek-f71858dg), and upstream report implementation at https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/blob/v0.9.6/LibreHardwareMonitorLib/Hardware/Motherboard/Lpc/F718XX.cs . The Linux kernel documentation (https://docs.kernel.org/hwmon/f71882fg.html) confirms manual operation is mode-dependent and BIOS electrical mode must be retained. No F71858 manual output changes until exact BIOS mode, chip revision and restoration path are confirmed. Synthetic parser tests run on hosted Windows, no local PC inventory committed.
