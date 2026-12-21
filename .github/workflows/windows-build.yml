@@ -14,6 +14,9 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.x'
+      - name: Prepare pinned upstream with Fintek extension
+        shell: pwsh
+        run: ./tools/prepare-lhm.ps1
       - name: Run hardware-free safety tests
         run: dotnet run --project tests/BoostPolicyTests/BoostPolicyTests.csproj -c Release
       - name: Build Windows x64
@@ -22,6 +25,8 @@ jobs:
         shell: pwsh
         run: |
           Copy-Item README.md,THIRD_PARTY_NOTICES.md -Destination out/
+          Copy-Item vendor/LibreHardwareMonitor/LICENSE -Destination out/LHM-LICENSE.txt
+          Copy-Item vendor/LibreHardwareMonitor/Licenses -Destination out/LHM-Licenses -Recurse
           if (!(Test-Path out/SpeedFanControl.exe)) { throw "Missing application" }
           Get-ChildItem out -File -Recurse | ForEach-Object {
             $relative = [IO.Path]::GetRelativePath((Resolve-Path out).Path, $_.FullName)

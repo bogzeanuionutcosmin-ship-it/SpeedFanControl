@@ -52,7 +52,8 @@ internal sealed class HardwareSession
             BoostPolicy.RangeAllowsBoost(c.MinSoftwareValue, c.MaxSoftwareValue) &&
             c.SoftwareValue == BoostPolicy.FullDuty &&
             BoostPolicy.ValidDuty(s.Value) &&
-            h.Sensors.Any(f => f.SensorType == SensorType.Fan && f.Value is > 0);
+            h.Sensors.Any(f => f.SensorType == SensorType.Fan && f.Value is > 0 &&
+                (!string.Equals(h.Name, "Fintek F71858", StringComparison.OrdinalIgnoreCase) || f.Index == s.Index));
     }
 
     internal Snapshot Poll()
@@ -149,6 +150,26 @@ internal sealed class HardwareSession
             throw;
         }
         return Poll();
+    }
+
+    internal Snapshot BoostAll(string[] ids, int minutes)
+    {
+        Poll();
+        if (active.Count != 0 || uncertainRestore.Count != 0 ||
+            ids.Length < 2 || ids.Distinct().Count() != ids.Length ||
+            !ids.Order().SequenceEqual(last.Rows.Where(x => x.CanBoost && !x.BoostActive).Select(x => x.Id).Order()))
+            throw new InvalidOperationException("Canalele eligibile s-au schimbat. Verifică lista și reîncearcă.");
+        try
+        {
+            foreach (string id in ids)
+            {
+                Boost(id, minutes);
+                if (!active.ContainsKey(id) || uncertainRestore.Count != 0)
+                    throw new InvalidOperationException("Boost-ul nu a rămas activ pe fiecare canal.");
+            }
+            return Poll();
+        }
+        catch { RestoreAll(); throw; }
     }
 
     private void Restore(string id)

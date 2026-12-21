@@ -31,7 +31,9 @@ internal sealed class MonitorForm : Form
     private readonly CheckBox consent = new() { Text = "Am identificat canalul fizic și am închis celelalte aplicații de control", AutoSize = true };
     private readonly NumericUpDown duration = new() { Minimum = 1, Maximum = 30, Value = 10, Width = 60 };
     private readonly Button boost = new() { Text = "BOOST 100%", AutoSize = true, BackColor = Color.FromArgb(190, 62, 35), ForeColor = Color.White };
+    private readonly Button boostAll = new() { Text = "BOOST ALL", AutoSize = true };
     private readonly Button auto = new() { Text = "AUTO / BIOS (toate)", AutoSize = true };
+    private readonly CheckBox fanAliases = new() { Text = "Fan #1 = CPU, Fan #2 = evacuare (confirmat)", AutoSize = true };
     private readonly Button export = new() { Text = "Export CSV", AutoSize = true };
     private readonly bool elevated;
     private Snapshot? snapshot;
@@ -78,16 +80,18 @@ internal sealed class MonitorForm : Form
         var toolbar = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
         channels.BackColor = Surface; channels.ForeColor = Ink;
         duration.BackColor = Surface; duration.ForeColor = Ink;
-        foreach (var b in new[] { boost, auto, export })
+        foreach (var b in new[] { boost, boostAll, auto, export })
         {
             b.FlatStyle = FlatStyle.Flat; b.FlatAppearance.BorderSize = 0;
             b.MinimumSize = new Size(100, 34);
             if (b != boost) { b.BackColor = Color.FromArgb(51,65,82); b.ForeColor = Ink; }
         }
         auto.Text = "AUTO / BIOS";
-        toolbar.Controls.AddRange([channels, new Label { Text = "Minute:", AutoSize = true, Padding = new Padding(0,6,0,0) }, duration, boost, auto]);
+        toolbar.Controls.AddRange([channels, new Label { Text = "Minute:", AutoSize = true, Padding = new Padding(0,6,0,0) }, duration, boost, boostAll, auto]);
         cooling.Controls.Add(toolbar, 0, 0);
-        cooling.Controls.Add(consent, 0, 1);
+        var confirmations = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, WrapContents = true };
+        confirmations.Controls.AddRange([consent, fanAliases]);
+        cooling.Controls.Add(confirmations, 0, 1);
         cooling.Controls.Add(controlInfo, 0, 2);
         layout.Controls.Add(cooling, 0, 3);
 
@@ -100,6 +104,8 @@ internal sealed class MonitorForm : Form
         consent.CheckedChanged += (_, _) => UpdateButtons();
         timer.Tick += async (_, _) => await RefreshHardware();
         boost.Click += async (_, _) => await ApplyBoost();
+        boostAll.Click += async (_, _) => await ApplyBoostAll();
+        fanAliases.CheckedChanged += (_, _) => RenderSnapshot();
         auto.Click += async (_, _) => await RestoreAuto();
         export.Click += async (_, _) => await ExportCsv();
         Shown += async (_, _) =>
@@ -188,11 +194,23 @@ internal sealed class MonitorForm : Form
         return row.Device;
     }
 
-    private static string DisplayName(SensorRow row) => GroupName(row) + " • " + row.Name;
+    private string DisplayName(SensorRow row)
+    {
+        if (row.Kind is "Fan" or "Control")
+        {
+            if (fanAliases.Checked && row.Device.Contains("Fintek F71858", StringComparison.OrdinalIgnoreCase))
+            {
+                if (row.Name is "Fan #1" or "Fan #1 PWM") return "Cooler procesor • " + row.Name;
+                if (row.Name is "Fan #2" or "Fan #2 PWM") return "Evacuare carcasă • " + row.Name;
+            }
+            if (GroupName(row) == "GPU") return "Cooler placă video • " + row.Name;
+        }
+        return GroupName(row) + " • " + row.Name;
+    }
 
     private static Color TemperatureColor(float? v) => v is >= 80 ? Hot : v is >= 70 ? Warm : v.HasValue ? Cool : Muted;
 
-    private static void FillReadings(DataGridView grid, IEnumerable<SensorRow> source, bool temperature)
+    private void FillReadings(DataGridView grid, IEnumerable<SensorRow> source, bool temperature)
     {
         var rows = source.ToArray();
         // Update in place when the discovered sensor set is unchanged, so the
@@ -221,7 +239,11 @@ internal sealed class MonitorForm : Form
     {
         boost.Enabled = !busy && !closing && elevated && consent.Checked &&
             Selected is { CanBoost: true, BoostActive: false } && snapshot?.RestoreFault == false;
-        auto.Enabled = !busy && !closing && snapshot?.ActiveCount > 0;
+        boostAll.Enabled = !busy && !closing && elevated && consent.Checked &&
+            snapshot is { ActiveCount: 0, RestoreFault: false } &&
+            snapshot.Rows.Count(x => x.CanBoost && !x.BoostActive) >= 2;
+        auto.Enabled = !busy && !closing && snapshot is not null;
+        fanAliases.Enabled = !busy && !closing;
         export.Enabled = !busy && snapshot is not null;
         channels.Enabled = !busy && !closing && channels.Items.Count > 0;
         controlInfo.Text = !elevated ? "Pornește ca Administrator pentru control." :
@@ -302,6 +324,23 @@ internal sealed class MonitorForm : Form
         if (answer != DialogResult.Yes || busy || closing || Selected?.Id != id || !consent.Checked) return;
         consent.Checked = false;
         await Run(() => hardware.Boost(id, minutes));
+    }
+
+    private async Task ApplyBoostAll()
+    {
+        if (busy || closing || !elevated || !consent.Checked ||
+            snapshot is not { ActiveCount: 0, RestoreFault: false }) return;
+        var eligible = snapshot.Rows.Where(x => x.CanBoost && !x.BoostActive).ToArray();
+        if (eligible.Length < 2) return;
+        int minutes = (int)duration.Value;
+        var answer = MessageBox.Show(this,
+            "Boost 100% pe toate canalele compatibile listate, timp de " + minutes + " minute:\n\n" +
+            string.Join("\n", eligible.Select(DisplayName)) +
+            "\n\nTestează mai întâi individual fiecare ventilator și confirmă că niciunul nu este o pompă sau un canal necunoscut. Verifică RPM real. Continui?",
+            "Confirmare BOOST ALL", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+        if (answer != DialogResult.Yes || busy || closing || !consent.Checked) return;
+        consent.Checked = false;
+        await Run(() => hardware.BoostAll(eligible.Select(x => x.Id).ToArray(), minutes));
     }
 
     private async Task RestoreAuto()
