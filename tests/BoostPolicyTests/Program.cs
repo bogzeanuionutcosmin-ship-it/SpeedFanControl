@@ -129,4 +129,17 @@ Check(DashboardMapping.Match(sample.Append(sample[0]),"CPU")==null,"Reject ambig
 Check(DashboardMapping.Fingerprint(new[]{pairs[0],null,pairs[2]})==null,"Missing channel invalidates confirmation");
 var changed=sample.Select(x=>x.Id=="/gpu-nvidia/0/control/0"?x with {Id="/gpu-nvidia/1/control/0"}:x).ToArray();
 Check(fp!=DashboardMapping.Fingerprint(new[]{"CPU","GPU","CASE"}.Select(role=>DashboardMapping.Match(changed,role))),"Changed hardware identity invalidates confirmation");
+// Legacy NVAPI reports the single tachometer as "GPU", not "GPU Fan".
+var legacy=sample.Select(x=>x.Id=="/gpu-nvidia/0/fan/0"?x with {Name="GPU",Id="/gpu-nvidia/0/fan/1"}:x).ToArray();
+var legacyGpu=DashboardMapping.Match(legacy,"GPU");
+Check(legacyGpu is not null && legacyGpu.Fan.Name=="GPU","Legacy NVIDIA tachometer/control pair");
+var noGpu=sample.Where(x=>!DashboardMapping.IsGpu(x)).ToArray();
+Check(DashboardMapping.PairFingerprint(DashboardMapping.Match(noGpu,"CPU"))==DashboardMapping.PairFingerprint(pairs[0]),"CPU confirmation independent of GPU");
+Check(DashboardMapping.PairFingerprint(DashboardMapping.Match(noGpu,"CASE"))==DashboardMapping.PairFingerprint(pairs[2]),"Case confirmation independent of GPU");
+Check(DashboardMapping.PairFingerprint(DashboardMapping.Match(noGpu,"GPU"))==null,"Missing GPU does not fabricate control");
+var readOnlyGpu=legacy.Where(x=>x.Id!="/gpu-nvidia/0/control/0").ToArray();
+Check(DashboardMapping.FindFan(readOnlyGpu,"GPU") is not null && DashboardMapping.Match(readOnlyGpu,"GPU") is null,"RPM shown independently of controllability");
+Check(DashboardMapping.Match(legacy.Append(R("/gpu-nvidia/0/fan/2","Test GPU","GPU Fan 2","Fan")),"GPU")==null,"Do not guess multiple GPU fan mappings");
+Check(DashboardMapping.Match(legacy.Append(R("/gpu-nvidia/0/control/1","Test GPU","GPU Fan 2","Control")),"GPU")==null,"Do not guess multiple GPU controls");
+Check(DashboardMapping.PairFingerprint(legacyGpu)!=DashboardMapping.PairFingerprint(pairs[1]),"Changed pair identity requires own confirmation");
 Console.WriteLine($"PASS: {checks} cooling-only policy, dashboard mapping, diagnostic and Fintek simulated I/O checks (no physical hardware access)");

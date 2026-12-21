@@ -29,7 +29,7 @@ internal sealed class MonitorForm : Form
     private readonly Zone enclosure = new("CASE", "Interior • senzori placă de bază", "Evacuare carcasă (Fan #2)");
     private readonly bool elevated;
     private Snapshot? snapshot;
-    private string? fingerprint;
+    private Task pendingPoll = Task.CompletedTask;
     private bool busy, closing, allowClose, restorePending;
 
     private sealed class Zone
@@ -42,6 +42,7 @@ internal sealed class MonitorForm : Form
         internal readonly Button Start = ButtonFor("BOOST", true), Stop = ButtonFor("STOP / AUTO");
         internal readonly TableLayoutPanel Panel;
         internal FanPair? Pair;
+        internal string? Fingerprint => DashboardMapping.PairFingerprint(Pair);
 
         internal Zone(string role, string title, string fanName)
         {
@@ -55,10 +56,11 @@ internal sealed class MonitorForm : Form
             Panel.Controls.Add(new Label { Text=fanName,ForeColor=Ink,AutoSize=true,Font=new Font("Segoe UI",11,FontStyle.Bold)},1,0);
             Panel.Controls.Add(Temperatures,0,1);
             var fan=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,Padding=new Padding(12,0,0,0),Margin=new Padding(0) };
-            fan.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            fan.RowStyles.Add(new RowStyle(SizeType.AutoSize));
-            fan.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+            // Keep the command strip stationary even if status text changes.
+            fan.RowStyles.Add(new RowStyle(SizeType.Absolute,42));
+            fan.RowStyles.Add(new RowStyle(SizeType.Absolute,40));
             fan.RowStyles.Add(new RowStyle(SizeType.Percent,100));
+            fan.RowStyles.Add(new RowStyle(SizeType.Absolute,0));
             Rpm.Text="— RPM"; fan.Controls.Add(Rpm,0,0);
             Duty.Items.AddRange(BoostPolicy.DutySteps.Select(x=>(object)(x+"%")).ToArray());
             Duty.SelectedIndex=1; Duty.BackColor=Surface; Duty.ForeColor=Ink;
@@ -93,20 +95,24 @@ internal sealed class MonitorForm : Form
         metrics.Controls.Add(Metric("GPU • temperatură maximă",gpuSummary,gpuLoad),1,0);
         root.Controls.Add(metrics,0,1);
 
-        var body=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=1,RowCount=4,AutoScroll=true,Margin=new Padding(0) };
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute,181));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute,134));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute,114));
-        body.RowStyles.Add(new RowStyle(SizeType.Absolute,160));
+        var bodyScroll=new Panel { Dock=DockStyle.Fill, AutoScroll=true, Margin=new Padding(0) };
+        var body=new TableLayoutPanel { Dock=DockStyle.Top,ColumnCount=1,RowCount=4,AutoSize=true,
+            AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(0) };
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute,208));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute,175));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute,142));
+        body.RowStyles.Add(new RowStyle(SizeType.Absolute,180));
         body.Controls.Add(cpu.Panel,0,0); body.Controls.Add(gpu.Panel,0,1);
         var drives=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=1,RowCount=2,BackColor=Surface,Padding=new Padding(10),Margin=new Padding(0,0,0,7) };
         drives.RowStyles.Add(new RowStyle(SizeType.Absolute,28)); drives.RowStyles.Add(new RowStyle(SizeType.Percent,100));
         drives.Controls.Add(new Label { Text="HDD / SSD • temperaturi (fără canal dedicat de ventilator)",AutoSize=true,Font=new Font("Segoe UI",11,FontStyle.Bold)},0,0);
         drives.Controls.Add(disk,0,1); body.Controls.Add(drives,0,2); body.Controls.Add(enclosure.Panel,0,3);
-        root.Controls.Add(body,0,2);
+        bodyScroll.Controls.Add(body);
+        root.Controls.Add(bodyScroll,0,2);
 
         var footer=new TableLayoutPanel { Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,AutoSize=true,Margin=new Padding(0) };
         var controls=new FlowLayoutPanel { Dock=DockStyle.Fill,AutoSize=true,WrapContents=true };
+        confirm.MinimumSize=new Size(220,30);
         controls.Controls.AddRange([new Label { Text="Boost (minute):",AutoSize=true,Padding=new Padding(0,6,0,0)},duration,auto,export,confirm]);
         footer.Controls.Add(controls,0,0);
         footer.Controls.Add(new Label { Text="Treapta 60–90% este PWM, nu RPM fix. BIOS poate cere mai mult. Închide alte utilitare de control.",AutoSize=true,ForeColor=Muted },0,1);
@@ -207,29 +213,35 @@ internal sealed class MonitorForm : Form
         foreach(var z in Zones)
         {
             z.Pair=DashboardMapping.Match(rows,z.Role);
-            z.Rpm.Text=Number(z.Pair?.Fan.Value,"RPM");
-            z.Rpm.ForeColor=z.Pair?.Fan.Value is >0?Cool:Muted;
+            var fan = DashboardMapping.FindFan(rows,z.Role);
+            z.Rpm.Text=Number(fan?.Value,"RPM");
+            z.Rpm.ForeColor=fan?.Value is >0?Cool:Muted;
             z.State.Text=z.Pair is null?"Canal nedetectat / doar citire":
                 z.Pair.Control.BoostActive?"BOOST "+z.Pair.Control.RequestedDuty+"% • PWM real "+Number(z.Pair.Control.Value,"%"):
                 "Auto / BIOS • PWM real "+Number(z.Pair.Control.Value,"%");
+            if(z.Pair is not null && !confirmation.IsConfirmed(z.Fingerprint)) z.State.Text+=" • confirmare inițială";
             if(snapshot.RestoreFault)z.State.Text+=" • verifică Auto";
         }
-        fingerprint=DashboardMapping.Fingerprint(Zones.Select(z=>z.Pair));
         status.Text=snapshot.Message;status.ForeColor=snapshot.RestoreFault?Hot:Muted;
         UpdateButtons();
     }
     private void UpdateButtons()
     {
-        bool confirmed=confirmation.IsConfirmed(fingerprint);
-        confirm.Visible=!confirmed;
-        confirm.Enabled=!busy&&!closing&&elevated&&fingerprint is not null&&snapshot is {ActiveCount:0,RestoreFault:false};
+        bool needsConfirmation=Zones.Any(z=>z.Fingerprint is not null && !confirmation.IsConfirmed(z.Fingerprint));
+        // Reserve the same footer slot; do not relayout the window when a
+        // channel is missing or appears in a later poll.
+        confirm.Text=needsConfirmation?"Confirmă ventilatoarele":"Mapare confirmată";
+        confirm.Enabled=!busy&&!closing&&elevated&&needsConfirmation&&snapshot is {ActiveCount:0,RestoreFault:false};
         foreach(var z in Zones)
         {
             var row=z.Pair?.Control;
-            z.Start.Enabled=!busy&&!closing&&elevated&&confirmed&&snapshot?.RestoreFault==false&&
+            z.Start.Enabled=!busy&&!closing&&elevated&&confirmation.IsConfirmed(z.Fingerprint)&&snapshot?.RestoreFault==false&&
                 row is {CanBoost:true,BoostActive:false}&&row.Value.HasValue&&z.Requested>row.Value.Value;
             z.Stop.Enabled=!busy&&!closing&&row?.BoostActive==true;
-            z.Duty.Enabled=!busy&&!closing&&row is not null&&!row.BoostActive;
+            // Keep the selector usable during ordinary sensor polling.
+            // No items are removed/recreated. Disable only for an actual
+            // operation or an active boost, not for a transient telemetry gap.
+            z.Duty.Enabled=!busy&&!closing&&row?.BoostActive!=true;
         }
         auto.Enabled=!busy&&!closing&&snapshot is not null;
         export.Enabled=!busy&&!closing&&snapshot is not null;
@@ -237,11 +249,22 @@ internal sealed class MonitorForm : Form
     }
     private void ConfirmMapping()
     {
-        if(busy||closing||!elevated||fingerprint is null||snapshot is not {ActiveCount:0,RestoreFault:false})return;
-        var current=fingerprint;
-        var result=MessageBox.Show(this,"Confirmă o singură dată maparea fizică:\nCPU: Fan #1\nEvacuare: Fan #2\nGPU: ventilator NVIDIA\n\nNu sunt pompe. Nu rulează altă aplicație de control. Confirmarea este salvată local și se invalidează dacă se schimbă setul de canale. Nicio comandă nu pornește automat.","Confirmare locală",MessageBoxButtons.YesNo,MessageBoxIcon.Information);
-        if(result!=DialogResult.Yes||busy||closing||fingerprint!=current||snapshot is not {ActiveCount:0,RestoreFault:false})return;
-        try{confirmation.Confirm(current);UpdateButtons();}
+        if(busy||closing||!elevated||snapshot is not {ActiveCount:0,RestoreFault:false})return;
+        var candidates=Zones.Where(z=>z.Fingerprint is not null&&!confirmation.IsConfirmed(z.Fingerprint))
+            .Select(z=>(Zone:z,Key:z.Fingerprint!)).ToArray();
+        if(candidates.Length==0)return;
+        var names=candidates.Select(x=>x.Zone.Role switch
+        {
+            "CPU"=>"CPU: Fan #1",
+            "CASE"=>"Evacuare: Fan #2",
+            _=>"GPU: ventilator NVIDIA"
+        });
+        var result=MessageBox.Show(this,"Confirmă o singură dată ventilatoarele detectate:\n"+string.Join("\n",names)+
+            "\n\nNu sunt pompe. Nu rulează altă aplicație de control. Confirmarea este salvată local pentru fiecare pereche.",
+            "Confirmare locală",MessageBoxButtons.YesNo,MessageBoxIcon.Information);
+        if(result!=DialogResult.Yes||busy||closing||snapshot is not {ActiveCount:0,RestoreFault:false}||
+            candidates.Any(x=>x.Zone.Fingerprint!=x.Key))return;
+        try{confirmation.Confirm(candidates.Select(x=>x.Key));RenderSnapshot();}
         catch(Exception ex){MessageBox.Show(this,ex.Message,"Confirmare nesalvată");}
     }
     private void OnPowerModeChanged(object? sender,PowerModeChangedEventArgs e)
@@ -255,9 +278,19 @@ internal sealed class MonitorForm : Form
     }
     private async Task ApplyBoost(Zone z)
     {
-        if(!z.Start.Enabled||!confirmation.IsConfirmed(fingerprint)||z.Pair is null)return;
-        string id=z.Pair.Control.Id;int duty=z.Requested;int minutes=(int)duration.Value;
-        await Run(()=>hardware.Boost(id,minutes,duty));
+        if(!z.Start.Enabled||!confirmation.IsConfirmed(z.Fingerprint)||z.Pair is null)return;
+        string id=z.Pair.Control.Id;string key=z.Fingerprint!;string role=z.Role;
+        int duty=z.Requested;int minutes=(int)duration.Value;
+        await Run(()=>
+        {
+            // Revalidate the exact paired hardware against a fresh snapshot
+            // inside the serialized command, not the previously drawn row.
+            var fresh=hardware.Poll();
+            var pair=DashboardMapping.Match(fresh.Rows,role);
+            if(pair?.Control.Id!=id || DashboardMapping.PairFingerprint(pair)!=key)
+                throw new InvalidOperationException("Identitatea ventilatorului s-a schimbat; confirmă din nou.");
+            return hardware.Boost(id,minutes,duty);
+        });
     }
     private async Task StopBoost(Zone z)
     {
@@ -269,7 +302,14 @@ internal sealed class MonitorForm : Form
     {
         if (busy || closing) return;
         busy = true; UpdateButtons();
-        try { snapshot = await Task.Run(work); RenderSnapshot(); }
+        try
+        {
+            // Commands clicked during an in-flight poll wait for it, rather
+            // than being dropped or racing hardware reads.
+            await pendingPoll;
+            snapshot = await Task.Run(work);
+            RenderSnapshot();
+        }
         catch (Exception ex)
         {
             status.Text = ex.Message;
@@ -284,7 +324,30 @@ internal sealed class MonitorForm : Form
         }
     }
 
-    private async Task RefreshHardware() => await Run(hardware.Poll);
+    private async Task RefreshHardware()
+    {
+        if (busy || closing || !pendingPoll.IsCompleted) return;
+        pendingPoll = PollReadings();
+        await pendingPoll;
+        if (restorePending && !busy && !closing) await RestoreAuto();
+    }
+
+    private async Task PollReadings()
+    {
+        // HardwareSession.Poll also handles expiration and thermal fallback,
+        // so continue polling even while a selector is open.
+        // Do not touch the command-busy flag or disable controls here.
+        try
+        {
+            snapshot = await Task.Run(hardware.Poll);
+            if (!closing) RenderSnapshot();
+        }
+        catch (Exception ex)
+        {
+            status.Text = "Citire hardware eșuată: " + ex.Message;
+            status.ForeColor = Hot;
+        }
+    }
 
     private async Task RestoreAuto()
     {
@@ -298,7 +361,6 @@ internal sealed class MonitorForm : Form
         if (snapshot is null || busy || closing) return;
         using var dialog = new SaveFileDialog { Filter = "CSV (*.csv)|*.csv", FileName = "SpeedFanControl-sensors.csv" };
         if (dialog.ShowDialog(this) != DialogResult.OK || busy || closing || snapshot is null) return;
-        var captured = snapshot;
         busy = true;
         UpdateButtons();
         static string Escape(string value)
@@ -308,6 +370,8 @@ internal sealed class MonitorForm : Form
         }
         try
         {
+            await pendingPoll;
+            var captured = snapshot!;
             var lines = new List<string> { "Timestamp,Device,Sensor,Type,Value,Min,Max,Unit,BoostRequested,RequestedDutyPercent" };
             string time = DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
             // Optional narrow Fintek diagnostic via LHM's documented report API.
@@ -336,7 +400,7 @@ internal sealed class MonitorForm : Form
         if (busy) { status.Text = "Se citește hardware-ul. Încearcă din nou închiderea după terminare."; return; }
         closing = true; timer.Stop(); UpdateButtons();
         SystemEvents.PowerModeChanged -= OnPowerModeChanged;
-        try { await Task.Run(hardware.Close); }
+        try { await pendingPoll; await Task.Run(hardware.Close); }
         catch (Exception ex)
         {
             MessageBox.Show(this, ex.Message + "\nVerifică turațiile și BIOS. Nu presupune că Auto a revenit.",
