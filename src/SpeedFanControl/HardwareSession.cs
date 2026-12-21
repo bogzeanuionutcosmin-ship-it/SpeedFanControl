@@ -77,6 +77,7 @@ internal sealed class HardwareSession
                 foreach (var s in hardware.Sensors)
                 {
                     if (s.SensorType == SensorType.Temperature && hardware.HardwareType == HardwareType.Cpu
+                        && BoostPolicy.IsActualTemperature(s.Name)
                         && BoostPolicy.ValidTemperature(s.Value))
                         cpuMax = Math.Max(cpuMax ?? 0, s.Value!.Value);
                     string id = s.Identifier.ToString();
@@ -175,7 +176,13 @@ internal sealed class HardwareSession
         // An explicitly requested CSV export only; no background register report,
         // no access during manual fan override, no persisted raw register dump.
         if (!opened || active.Count != 0 || uncertainRestore.Count != 0)
+        {
+            string reason = !opened ? "Hardware not initialized" :
+                uncertainRestore.Count != 0 ? "Auto restoration uncertain" : "Boost active; return to Auto before exporting";
+            result.Add(new("diagnostic/skip", "Fintek diagnostics", reason, "Diagnostic",
+                null, null, null, "", false, false));
             return result;
+        }
         foreach (var root in computer.Hardware)
         foreach (var hardware in Walk(root))
         {

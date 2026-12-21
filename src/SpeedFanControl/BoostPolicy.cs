@@ -8,6 +8,12 @@ internal static class BoostPolicy
     internal static bool ValidDuty(float? duty) =>
         duty.HasValue && float.IsFinite(duty.Value) && duty.Value >= 0 && duty.Value <= 100;
 
+    // The upstream library reports distance to the thermal limit in °C,
+    // but that is a headroom value, not an actual temperature.
+    internal static bool IsActualTemperature(string sensorName) =>
+        !sensorName.Contains("Distance to TjMax", StringComparison.OrdinalIgnoreCase) &&
+        !sensorName.Contains("Distance to Tj Max", StringComparison.OrdinalIgnoreCase);
+
     internal static bool ValidTemperature(float? temperature) =>
         temperature.HasValue && float.IsFinite(temperature.Value) &&
         temperature.Value > 0 && temperature.Value <= 125;

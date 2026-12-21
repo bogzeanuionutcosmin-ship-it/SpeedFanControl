@@ -241,7 +241,7 @@ internal sealed class MonitorForm : Form
         render = true;
         try
         {
-            var temps = snapshot.Rows.Where(x => x.Kind == "Temperature").ToArray();
+            var temps = snapshot.Rows.Where(x => x.Kind == "Temperature" && BoostPolicy.IsActualTemperature(x.Name)).ToArray();
             var fanRows = snapshot.Rows.Where(x => x.Kind == "Fan").ToArray();
             var gpuValues = temps.Where(x => GroupName(x) == "GPU" && x.Value.HasValue && float.IsFinite(x.Value.Value))
                 .Select(x => x.Value!.Value).ToArray();

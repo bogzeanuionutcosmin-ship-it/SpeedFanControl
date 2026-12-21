@@ -1,6 +1,10 @@
 using SpeedFanControl;
 int checks = 0;
 void Check(bool test, string reason) { checks++; if (!test) throw new Exception(reason); }
+Check(BoostPolicy.IsActualTemperature("CPU Core #1"), "Actual core temperature");
+Check(BoostPolicy.IsActualTemperature("CPU Package"), "Actual package temperature");
+Check(!BoostPolicy.IsActualTemperature("CPU Core #1 Distance to TjMax"), "Thermal headroom is not core temperature");
+Check(!BoostPolicy.IsActualTemperature("CPU Core #1 distance to tj max"), "Alternative headroom label");
 Check(BoostPolicy.CanEnterSoftware(100, 40, 0, 100, 65), "Valid full boost");
 Check(!BoostPolicy.CanEnterSoftware(0, 40, 0, 100, 65), "Never enter software with initial zero duty");
 Check(!BoostPolicy.CanEnterSoftware(90, 40, 0, 100, 65), "Reject stale non-full software value");
