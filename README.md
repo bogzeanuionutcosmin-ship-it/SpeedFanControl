@@ -1,2 +1,37 @@
 # SpeedFanControl
-monitorizare temperaturi si configurari ventilatoare
+
+Aplicație desktop Windows x64 pentru monitorizare locală hardware și boost de răcire.
+Versiune inițială 0.1.0, în validare. Nu este încă un release hardware-validat.
+
+## Funcții
+- Detectează senzorii raportați de LibreHardwareMonitor 0.9.6: temperaturi CPU per nucleu și package unde disponibile, GPU, placă de bază, stocare, RAM, tensiuni, sarcină, putere, RPM și PWM.
+- Valori curente/minime/maxime, temperatură CPU maximă, actualizare la aproximativ 3 secunde și export CSV local la cerere.
+- Boost temporar **100%** pe fiecare canal compatibil și identificat de operator; 1–30 minute, implicit 10. Revenire la Auto/Default la expirare, la cerere și la închiderea normală; încercare la schimbare suspend/resume. Nu există profiluri de sub-turare, control tensiune, overclock, dezactivare protecții sau autostart.
+- Pornire fără comenzi manuale de boost; controlul necesită Administrator, date CPU valide, control 0–100 compatibil, confirmare manuală a ventilatorului și absența altui software de control.
+- Selectează un canal Control; RPM real este un senzor separat. Un procent solicitat nu garantează turația fizică. Numai operatorul poate valida corespondența canalului cu ventilatorul; nu se ghicește după nume. Pompe, controllere USB/EC și canale necunoscute nu sunt autorizate. Canalele fără suport sunt doar de citire.
+
+## Rulare și build
+Necesită Windows x64 și .NET Desktop Runtime 10. Descărcă artifactul Windows-x64 din Actions după un build verde; extrage **întregul** ZIP într-un folder și pornește SpeedFanControl.exe. Pentru senzori privilegiați/control, folosește Run as administrator doar după ce verifici sursa și artefactul. Aplicația nu instalează automat drivere; pentru PawnIO, consultă proiectul oficial LibreHardwareMonitor. Nu dezactiva protecțiile Windows pentru a forța accesul.
+ 
+```powershell
+dotnet run --project tests/BoostPolicyTests/BoostPolicyTests.csproj -c Release
+dotnet publish src/SpeedFanControl/SpeedFanControl.csproj -c Release -r win-x64 --self-contained false -o out
+```
+
+CI folosește exclusiv runner Windows găzduit; nu lansează monitorizarea sau controlul fizic și nu utilizează un PC personal. Testele validează doar politica software. Nu se publică un release automat.
+
+## Siguranță și limite
+- Backend-ul depinde de modelul plăcii de bază, controller SuperIO, firmware, conectorul PWM/DC, driver și GPU. Ventilatoarele legate direct la sursă, senzorii inexistenți sau controlați exclusiv de firmware nu pot fi garantați.
+- Pornește cu monitorizare și confirmă datele comparând cu BIOS sau un utilitar cunoscut (nu folosi simultan două controllere). Biblioteca poate avea efecte proprii de inițializare/cleanup; nu se pretinde izolare hardware absolută.
+- Primul boost este la 100%, fără comandă de scădere. Codul upstream SetSoftware schimbă modul înaintea valorii; SessionSettings inițializează valoarea software la 100 și policy o verifică înainte de orice scriere, ca să nu ceară tranzitoriu 0%. Nu păstrează mod manual între sesiuni.
+- Default este o solicitare către backend, nu dovadă fizică a revenirii la curba BIOS. În caz de eroare la restaurare, oprește alte comenzi și cere verificare. Dacă aplicația/driverul se blochează, este terminată forțat, PC-ul pierde curentul sau intră în suspendare, expirarea/revenirea la Auto nu poate fi garantată. Nu folosi nesupravegheat înainte de testul fizic. Verifică RPM și temperaturile și, dacă modul manual rămâne blocat, verifică firmware-ul după repornire normală.
+- Nu rulează pe niciun calculator fără acord; nu trimite date externe. CSV se scrie doar la cerere. Nu folosi raportul hardware privat în repository public.
+- Viteze intermediare/curbe automate vor fi adăugate numai după validarea individuală a ventilatoarelor și a protecțiilor termice. Nu se modifică BIOS, driver, tensiune, setări de securitate sau alte proiecte.
+
+## Validare înainte de utilizare
+1. Build și teste hardware-free verzi. Verifică SHA256SUMS.txt.
+2. Deschide aplicația fără boost, confirmă senzorii și turațiile, identifică fizic header-ele. Notează modelul plăcii de bază și tipul de control local, fără a-l publica automat.
+3. Cu PC-ul supravegheat și fără alte programe de control, testează un singur ventilator cunoscut, 1 minut, 100%. Confirmă creșterea RPM. Folosește Auto și verifică revenirea reală.
+4. Verifică expirarea și închiderea normală; oprește dacă RPM nu corespunde sau temperaturile cresc. Abia apoi testează alte canale. Nu pretinde că toate ventilatoarele pot fi controlate.
+
+Vezi [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

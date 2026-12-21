@@ -1,0 +1,36 @@
+name: Windows x64 build and safety policy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run hardware-free safety tests
+        run: dotnet run --project tests/BoostPolicyTests/BoostPolicyTests.csproj -c Release
+      - name: Build Windows x64
+        run: dotnet publish src/SpeedFanControl/SpeedFanControl.csproj -c Release -r win-x64 --self-contained false -o out
+      - name: Add documentation and digest manifest
+        shell: pwsh
+        run: |
+          Copy-Item README.md,THIRD_PARTY_NOTICES.md -Destination out/
+          if (!(Test-Path out/SpeedFanControl.exe)) { throw "Missing application" }
+          Get-ChildItem out -File -Recurse | ForEach-Object {
+            $relative = [IO.Path]::GetRelativePath((Resolve-Path out).Path, $_.FullName)
+            "$( (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() )  $relative"
+          } | Set-Content SHA256SUMS.txt -Encoding utf8
+          Move-Item SHA256SUMS.txt out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpeedFanControl-Windows-x64
+          path: out/
+          if-no-files-found: error
+          retention-days: 7
